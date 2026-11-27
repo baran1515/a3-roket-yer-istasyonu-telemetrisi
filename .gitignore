@@ -1,0 +1,8 @@
+firmware/build/
+__pycache__/
+*.pyc
+.venv/
+logs/
+reports/
+*.bin
+!docs/**
