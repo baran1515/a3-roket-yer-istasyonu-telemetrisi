@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Firmware unit tests (host)
+        run: make -C firmware test
+      - name: Generate C test vectors
+        run: make -C firmware vectors
+      - name: Cross-compile check for Cortex-M4
+        run: |
+          sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi
+          arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 \
+            -std=c11 -O2 -Wall -Wextra -Werror -Ifirmware/Core/Inc -c \
+            firmware/Core/Src/telemetry.c firmware/Core/Src/gps_nmea.c firmware/Core/Src/telemetry_task.c
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vectors
+          path: firmware/build/vectors.txt
+
+  ground-station:
+    needs: firmware
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: vectors
+          path: firmware/build
+      - run: pip install -r ground_station/requirements.txt pytest
+      - name: Unit + C/Python cross-language tests
+        working-directory: ground_station
+        run: python -m pytest -q tests
+      - name: Simulated flight -> post-flight report
+        working-directory: ground_station
+        run: |
+          python -m yer_istasyonu.simulator --file flight.bin --loss 2 --bitflip 1 --noise-bytes 1
+          python -m yer_istasyonu.app --replay flight.bin --speed 200 --headless | tail -5
+          python -m yer_istasyonu.report flight.bin --out reports
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sim-report
+          path: ground_station/reports/
